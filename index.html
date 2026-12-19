@@ -75,7 +75,7 @@
     font-size: var(--font-size); line-height: var(--line-height);
     font-family: var(--font-family);
     word-wrap: break-word; overflow-wrap: break-word; text-align: justify;
-    overflow: hidden; user-select: text; z-index: 2;
+    overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; z-index: 2;
     -webkit-overflow-scrolling: touch;
     transition: top 0.25s, bottom 0.25s;
   }
@@ -255,15 +255,6 @@
   }
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-  #persistentMenuBtn {
-    position: absolute; top: 12px; right: 12px; z-index: 8;
-    width: 36px; height: 36px; border-radius: 18px;
-    background: rgba(128,128,128,0.3); color: var(--fg);
-    border: none; font-size: 16px; cursor: pointer;
-    display: none; align-items: center; justify-content: center;
-    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-  }
-  #reader.immersive #persistentMenuBtn { display: flex; }
   #eyeTrackingStatus {
     position: absolute; bottom: 60px; left: 12px;
     background: rgba(0,0,0,0.6); color: white;
@@ -299,7 +290,6 @@
   <div id="readerContent"></div>
   <div id="pageTitle"></div>
   <div id="alwaysIndicator"></div>
-  <button id="persistentMenuBtn" aria-label="Menu">☰</button>
   <div id="eyeTrackingStatus"></div>
   <div id="tapLeft" class="tapZone"></div>
   <div id="tapCenter" class="tapZone"></div>
@@ -385,7 +375,8 @@
     <input type="checkbox" id="eyeTrackingToggle">
   </div>
   <div style="font-size:11px;color:#999;margin-bottom:8px;line-height:1.4;">
-    Χρειάζεται πρόσβαση κάμερας (το βίντεο μένει κρυφό). Λειτουργεί καλύτερα με καλή φωτεινότητα.
+    Χρειάζεται πρόσβαση κάμερας (το βίντεο μένει κρυφό). Λειτουργεί καλύτερα με καλή φωτεινότητα.<br>
+    Διπλό blink = επόμενη • Τριπλό blink = προηγούμενη • Παρατεταμένο blink = μενού
   </div>
   <h3>ΕΜΦΑΝΙΣΗ</h3>
   <div class="toggleRow">
@@ -547,6 +538,7 @@ let saveTimeout = null, paginationTimer = null, uiHideTimer = null;
 let currentBookmarks = [], currentNotes = [];
 let lastBookmarkCheck = 0, scrollCooldown = false;
 let flipInProgress = false;
+let book_chapter_snapshot = -1;
 
 const settings = {
   theme: 0, fontSize: 18, lineHeight: 1.7, margin: 22, fontFamily: 'sans',
@@ -801,7 +793,7 @@ async function openBook(book) {
 }
 function closeBook() {
   savePosition();
-  if (eyeTracker && eyeTracker.active) stopEyeTracking();
+  if (typeof eyeTracker !== 'undefined' && eyeTracker.active) stopEyeTracking();
   currentBook = null;
   $('reader').classList.remove('active');
   $('reader').classList.remove('immersive');
@@ -818,7 +810,6 @@ function getCurrentStyle() {
     fontFamily: cs.getPropertyValue('--font-family').trim(),
   };
 }
-let book_chapter_snapshot = -1;
 function loadChapter(targetOffset = null, initial = false) {
   if (!currentBook) return;
   const ch = currentBook.chapters[currentChapter];
@@ -1352,6 +1343,7 @@ function closeAllPanels() {
     }
   }
 }
+
 // ==================== EYE TRACKING ====================
 const eyeTracker = {
   active: false, loading: false,
@@ -1440,7 +1432,6 @@ async function startEyeTracking() {
     saveSettings();
     updateEyeTrackingUI();
 
-    // Βαθμονόμηση: κοιτάς 2 δευτερόλεπτα στη μέση
     eyeTracker.calibrating = true;
     eyeTracker.calibrationSamples = [];
     eyeTracker.calibrationEnd = Date.now() + 2200;
@@ -1521,7 +1512,6 @@ function onFaceResults(results) {
   const ear = (earL + earR) / 2;
   const isClosed = ear < EAR_CLOSED;
 
-  // ---- Βαθμονόμηση ----
   if (eyeTracker.calibrating) {
     if (!isClosed) {
       const gy = calcVerticalGaze(lm);
@@ -1543,7 +1533,6 @@ function onFaceResults(results) {
     return;
   }
 
-  // ---- Blink gestures ----
   if (isClosed && !eyeTracker.closed) {
     eyeTracker.closed = true;
     eyeTracker.closeStart = Date.now();
@@ -1561,9 +1550,8 @@ function onFaceResults(results) {
     }
   }
 
-  if (isClosed) return; // όσο είναι κλειστά μη σταματάς το scroll
+  if (isClosed) return;
 
-  // ---- Gaze ----
   const gy = calcVerticalGaze(lm);
   let state = 'center';
   if (gy > eyeTracker.downThreshold) state = 'down';
@@ -1728,7 +1716,6 @@ function bindEvents() {
     if (e.target.checked) startEyeTracking();
     else stopEyeTracking();
   });
-  $('persistentMenuBtn').addEventListener('click', () => showUI(true));
   $('bookSearchBtn').addEventListener('click', () => {
     openPanel('searchPanel');
     $('inBookSearchInput').value = '';
@@ -1742,24 +1729,43 @@ function bindEvents() {
     btn.addEventListener('click', () => { activeSideTab = btn.dataset.tab; renderSidePanel(); });
   });
   $('overlay').addEventListener('click', closeAllPanels);
-  $('tapLeft').addEventListener('click', () => goPrevPage());
-  $('tapRight').addEventListener('click', () => goNextPage());
-  $('tapCenter').addEventListener('click', () => toggleUI());
 
-  // Swipe
+  // Tap zones (αγνοούν long press)
+  let lpFired = false, lpTimer = null;
+  $('tapLeft').addEventListener('click', () => { if (lpFired) return; goPrevPage(); });
+  $('tapRight').addEventListener('click', () => { if (lpFired) return; goNextPage(); });
+  $('tapCenter').addEventListener('click', () => { if (lpFired) return; toggleUI(); });
+
+  // Swipe + Long press
   let swX = 0, swY = 0, swT = 0, swMoved = false;
   const reader = $('reader');
+  reader.addEventListener('contextmenu', e => e.preventDefault());
   reader.addEventListener('touchstart', e => {
     if (e.touches.length !== 1) return;
     swX = e.touches[0].clientX; swY = e.touches[0].clientY;
-    swT = Date.now(); swMoved = false;
+    swT = Date.now(); swMoved = false; lpFired = false;
+    clearTimeout(lpTimer);
+    lpTimer = setTimeout(() => {
+      if (!swMoved) {
+        lpFired = true;
+        swMoved = true;
+        toggleUI();
+        if (navigator.vibrate) navigator.vibrate(30);
+      }
+    }, 500);
   }, { passive: true });
   reader.addEventListener('touchmove', e => {
     if (e.touches.length !== 1) return;
-    if (Math.abs(e.touches[0].clientX - swX) > 30 || Math.abs(e.touches[0].clientY - swY) > 30) swMoved = true;
+    if (Math.abs(e.touches[0].clientX - swX) > 14 || Math.abs(e.touches[0].clientY - swY) > 14) {
+      swMoved = true;
+      clearTimeout(lpTimer);
+    }
   }, { passive: true });
+  reader.addEventListener('touchcancel', () => { clearTimeout(lpTimer); }, { passive: true });
   reader.addEventListener('touchend', e => {
+    clearTimeout(lpTimer);
     if (e.changedTouches.length !== 1) return;
+    if (lpFired) { setTimeout(() => { lpFired = false; }, 250); return; }
     const dx = e.changedTouches[0].clientX - swX;
     const dy = e.changedTouches[0].clientY - swY;
     const dt = Date.now() - swT;
