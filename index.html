@@ -1359,16 +1359,27 @@ const eyeTracker = {
   gazeState: 'none', gazeStartTime: 0,
   scrolling: false, scrollInterval: null,
   lastPageTurn: 0, lastFaceSeen: 0,
+  calibrating: false, calibrationSamples: [], calibrationEnd: 0,
+  baseline: 0.5, downThreshold: 0.58, upThreshold: 0.42,
+  closed: false, closeStart: 0,
+  blinkTimestamps: [], blinkDecisionTimer: null,
 };
 
-function setEyeStatus(text) {
+const EAR_CLOSED = 0.16;
+const MIN_BLINK_MS = 50;
+const MAX_BLINK_MS = 600;
+const LONG_BLINK_MS = 700;
+const MULTI_BLINK_WINDOW = 800;
+const BLINK_DECISION_DELAY = 500;
+
+function setEyeStatus(text, duration = 2500) {
   const el = $('eyeTrackingStatus');
   if (!el) return;
   clearTimeout(el._t);
   if (text) {
     el.textContent = text;
     el.classList.add('show');
-    el._t = setTimeout(() => el.classList.remove('show'), 2500);
+    el._t = setTimeout(() => el.classList.remove('show'), duration);
   } else el.classList.remove('show');
 }
 
@@ -1380,7 +1391,7 @@ async function toggleEyeTracking() {
 async function startEyeTracking() {
   if (eyeTracker.active || eyeTracker.loading) return;
   eyeTracker.loading = true;
-  setEyeStatus('👁 Φόρτωση...');
+  setEyeStatus('👁 Φόρτωση...', 10000);
 
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -1421,21 +1432,22 @@ async function startEyeTracking() {
     eyeTracker.active = true;
     eyeTracker.loading = false;
     eyeTracker.lastFaceSeen = Date.now();
+    eyeTracker.closed = false;
+    eyeTracker.blinkTimestamps = [];
+    eyeTracker.scrolling = false;
+    eyeTracker.gazeState = 'none';
     settings.eyeTracking = true;
     saveSettings();
     updateEyeTrackingUI();
 
-    if (settings.pageMode !== 'scroll' && currentBook) {
-      const off = getCurrentCharOffset();
-      settings.pageMode = 'scroll';
-      applySettings();
-      currentPages = []; currentPageOffsets = [];
-      loadChapter(off, false);
-    }
+    // Βαθμονόμηση: κοιτάς 2 δευτερόλεπτα στη μέση
+    eyeTracker.calibrating = true;
+    eyeTracker.calibrationSamples = [];
+    eyeTracker.calibrationEnd = Date.now() + 2200;
+    setEyeStatus('👁 Κοίτα στη ΜΕΣΗ της σελίδας (2 δευτ.)...', 3000);
+    showToast('👁 Κοίτα στη μέση της οθόνης για 2 δευτερόλεπτα για βαθμονόμηση');
 
-    setEyeStatus('👁 Ψάχνω πρόσωπο...');
     processEyeFrame();
-    showToast('👁 Eye tracking ενεργό. Κοίτα κάτω για κύλιση.');
   } catch (err) {
     console.error('Eye tracking start failed:', err);
     eyeTracker.loading = false;
@@ -1453,7 +1465,11 @@ async function startEyeTracking() {
 function stopEyeTracking() {
   eyeTracker.active = false;
   eyeTracker.loading = false;
+  eyeTracker.calibrating = false;
   eyeTracker.gazeState = 'none';
+  eyeTracker.closed = false;
+  clearTimeout(eyeTracker.blinkDecisionTimer);
+  eyeTracker.blinkTimestamps = [];
   stopGazeScroll();
   if (eyeTracker.stream) {
     eyeTracker.stream.getTracks().forEach(t => t.stop());
@@ -1476,7 +1492,7 @@ async function processEyeFrame() {
     if (eyeTracker.video && eyeTracker.video.readyState >= 2 && eyeTracker.faceMesh) {
       await eyeTracker.faceMesh.send({ image: eyeTracker.video });
     }
-  } catch (e) { /* ignore */ }
+  } catch (e) {}
   if (eyeTracker.active) setTimeout(processEyeFrame, 66);
 }
 
@@ -1499,27 +1515,126 @@ function onFaceResults(results) {
   const lm = results.multiFaceLandmarks && results.multiFaceLandmarks[0];
   if (!lm) { handleGaze('none'); return; }
   eyeTracker.lastFaceSeen = Date.now();
+
   const earL = calcEAR(lm, 159, 145, 133, 33);
   const earR = calcEAR(lm, 386, 374, 362, 263);
   const ear = (earL + earR) / 2;
-  if (ear < 0.15) { handleGaze('blink'); return; }
+  const isClosed = ear < EAR_CLOSED;
+
+  // ---- Βαθμονόμηση ----
+  if (eyeTracker.calibrating) {
+    if (!isClosed) {
+      const gy = calcVerticalGaze(lm);
+      if (gy > 0.05 && gy < 1.2) eyeTracker.calibrationSamples.push(gy);
+    }
+    if (Date.now() > eyeTracker.calibrationEnd) {
+      const samples = eyeTracker.calibrationSamples;
+      if (samples.length >= 5) {
+        eyeTracker.baseline = samples.reduce((a,b) => a+b, 0) / samples.length;
+      } else {
+        eyeTracker.baseline = 0.5;
+      }
+      eyeTracker.downThreshold = Math.min(0.95, eyeTracker.baseline + 0.08);
+      eyeTracker.upThreshold = Math.max(0.05, eyeTracker.baseline - 0.08);
+      eyeTracker.calibrating = false;
+      setEyeStatus('👁 Έτοιμο! Διπλό blink = επόμενη', 3500);
+      showToast('👁 Έτοιμο! Διπλό blink: επόμενη • Τριπλό: προηγούμενη • Κράτα κλειστά: μενού', 4500);
+    }
+    return;
+  }
+
+  // ---- Blink gestures ----
+  if (isClosed && !eyeTracker.closed) {
+    eyeTracker.closed = true;
+    eyeTracker.closeStart = Date.now();
+  } else if (!isClosed && eyeTracker.closed) {
+    eyeTracker.closed = false;
+    const dur = Date.now() - eyeTracker.closeStart;
+    if (dur >= MIN_BLINK_MS && dur <= MAX_BLINK_MS) {
+      registerBlink();
+    } else if (dur > LONG_BLINK_MS) {
+      clearTimeout(eyeTracker.blinkDecisionTimer);
+      eyeTracker.blinkTimestamps = [];
+      stopGazeScroll();
+      setEyeStatus('👁 Παρατεταμένο blink → μενού', 2000);
+      toggleUI();
+    }
+  }
+
+  if (isClosed) return; // όσο είναι κλειστά μη σταματάς το scroll
+
+  // ---- Gaze ----
   const gy = calcVerticalGaze(lm);
-  if (gy > 0.62) handleGaze('down');
-  else if (gy < 0.36) handleGaze('up');
-  else handleGaze('center');
+  let state = 'center';
+  if (gy > eyeTracker.downThreshold) state = 'down';
+  else if (gy < eyeTracker.upThreshold) state = 'up';
+  handleGaze(state);
+}
+
+function registerBlink() {
+  const now = Date.now();
+  if (eyeTracker.blinkTimestamps.length > 0) {
+    const last = eyeTracker.blinkTimestamps[eyeTracker.blinkTimestamps.length - 1];
+    if (now - last > MULTI_BLINK_WINDOW) eyeTracker.blinkTimestamps = [];
+  }
+  eyeTracker.blinkTimestamps.push(now);
+  clearTimeout(eyeTracker.blinkDecisionTimer);
+  eyeTracker.blinkDecisionTimer = setTimeout(decideBlinkAction, BLINK_DECISION_DELAY);
+  setEyeStatus(`😑 Blink ${eyeTracker.blinkTimestamps.length}`, 1000);
+}
+
+function decideBlinkAction() {
+  const count = eyeTracker.blinkTimestamps.length;
+  eyeTracker.blinkTimestamps = [];
+  if (count >= 3) {
+    setEyeStatus('👁 Τριπλό blink → προηγούμενη', 2000);
+    showToast('Τριπλό blink: προηγούμενη σελίδα');
+    goPrevPage();
+  } else if (count === 2) {
+    setEyeStatus('👁 Διπλό blink → επόμενη', 2000);
+    showToast('Διπλό blink: επόμενη σελίδα');
+    blinkNextPage();
+  }
+}
+
+function blinkNextPage() {
+  if (!currentBook) return;
+  if (settings.pageMode === 'scroll') {
+    const rc = $('readerContent');
+    rc.scrollBy({ top: rc.clientHeight * 0.85, behavior: 'smooth' });
+    setTimeout(() => {
+      if (!currentBook) return;
+      if (rc.scrollTop + rc.clientHeight >= rc.scrollHeight - 30) {
+        if (currentChapter < currentBook.chapters.length - 1) {
+          savePosition();
+          currentChapter++;
+          loadChapter(0, false);
+          savePosition();
+        }
+      }
+    }, 550);
+  } else {
+    goNextPage();
+  }
 }
 
 function handleGaze(state) {
   const prev = eyeTracker.gazeState;
   eyeTracker.gazeState = state;
-  const displayState = (state === 'blink' && prev === 'down') ? 'down' : state;
   if (prev !== state) {
-    const labels = { down: '⬇ Κοιτάς κάτω (κύλιση)', up: '⬆ Κοιτάς πάνω', center: '• Ανάγνωση', blink: '😑 Blink', none: '👤 Δεν βλέπω πρόσωπο' };
-    setEyeStatus(labels[displayState] || '');
+    const labels = {
+      down: '⬇ Κοιτάς κάτω',
+      up: '⬆ Κοιτάς πάνω',
+      center: '• Ανάγνωση',
+      none: '👤 Δεν βλέπω πρόσωπο'
+    };
+    setEyeStatus(labels[state] || '', 1800);
   }
-  if (state === 'down' || (state === 'blink' && prev === 'down')) {
-    if (prev !== 'down' && prev !== 'blink') eyeTracker.gazeStartTime = Date.now();
-    if (Date.now() - eyeTracker.gazeStartTime > 600) startGazeScroll();
+  if (state === 'down') {
+    if (prev !== 'down') eyeTracker.gazeStartTime = Date.now();
+    if (settings.pageMode === 'scroll' && Date.now() - eyeTracker.gazeStartTime > 600) {
+      startGazeScroll();
+    }
   } else {
     stopGazeScroll();
   }
@@ -1527,14 +1642,7 @@ function handleGaze(state) {
 
 function startGazeScroll() {
   if (eyeTracker.scrolling) return;
-  if (settings.pageMode !== 'scroll') {
-    const now = Date.now();
-    if (now - eyeTracker.lastPageTurn > 1800) {
-      eyeTracker.lastPageTurn = now;
-      goNextPage();
-    }
-    return;
-  }
+  if (settings.pageMode !== 'scroll') return;
   eyeTracker.scrolling = true;
   eyeTracker.scrollInterval = setInterval(() => {
     const rc = $('readerContent');
