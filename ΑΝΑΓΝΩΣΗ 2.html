@@ -1,0 +1,1763 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#8d6e63">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Αναγνώστης">
+<link rel="manifest" href="manifest.json">
+<title>Αναγνώστης Pro</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js"></script>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1a1a1a; --accent: #8d6e63; --panel: #f5f5f5;
+    --font-size: 18px; --line-height: 1.7; --content-margin: 22px;
+    --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--panel); color: var(--fg);
+    overflow: hidden; height: 100vh; height: 100dvh;
+    user-select: none;
+  }
+  .view { display: none; height: 100vh; height: 100dvh; }
+  .view.active { display: flex; flex-direction: column; }
+
+  #library { background: var(--panel); }
+  #library header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px; background: var(--accent); color: white;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1); flex-shrink: 0;
+  }
+  #library header h1 { font-size: 17px; margin: 0; font-weight: 500; }
+  .header-actions { display: flex; gap: 8px; align-items: center; }
+  .header-actions button, .header-actions label {
+    background: rgba(255,255,255,0.25); color: white; border: none;
+    min-width: 36px; height: 36px; border-radius: 18px;
+    font-size: 18px; cursor: pointer; padding: 0 10px;
+    display: flex; align-items: center; justify-content: center;
+    font-family: inherit;
+  }
+  #addBtn { font-size: 24px; font-weight: 400; }
+  #searchBar { padding: 0 14px 10px; background: var(--accent); flex-shrink: 0; }
+  #searchInput {
+    width: 100%; padding: 10px 14px; border-radius: 20px; border: none;
+    font-size: 14px; outline: none; background: rgba(255,255,255,0.95);
+  }
+  #filterChips { display: flex; gap: 6px; overflow-x: auto; padding: 10px 14px; background: var(--panel); flex-shrink: 0; scrollbar-width: none; }
+  #filterChips::-webkit-scrollbar { display: none; }
+  .chip { padding: 6px 14px; border-radius: 16px; font-size: 12px; cursor: pointer; background: #e0e0e0; color: #555; white-space: nowrap; border: none; flex-shrink: 0; }
+  .chip.active { background: var(--accent); color: white; }
+  #booksGrid { flex: 1; overflow-y: auto; padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(105px, 1fr)); gap: 14px; align-content: start; }
+  .bookCard { cursor: pointer; position: relative; }
+  .bookCover {
+    aspect-ratio: 2/3; border-radius: 8px; display: flex; align-items: center; justify-content: center;
+    padding: 10px; box-shadow: 2px 2px 8px rgba(0,0,0,0.2); position: relative; overflow: hidden;
+    color: white; font-weight: bold; font-size: 13px; text-align: center;
+    overflow-wrap: break-word; word-break: break-word;
+  }
+  .bookCover::after { content: ''; position: absolute; left: 4px; top: 4px; bottom: 4px; width: 2px; background: rgba(255,255,255,0.3); border-radius: 1px; }
+  .bookTitle { font-size: 12px; margin-top: 6px; text-align: center; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
+  .progressBar { height: 3px; background: rgba(0,0,0,0.1); border-radius: 2px; margin-top: 4px; overflow: hidden; }
+  .progressBar > div { height: 100%; background: var(--accent); transition: width 0.3s; }
+  .bookBadge { position: absolute; top: 4px; left: 4px; background: rgba(0,0,0,0.6); color: white; font-size: 9px; padding: 2px 6px; border-radius: 8px; z-index: 2; }
+  .emptyState { grid-column: 1 / -1; text-align: center; padding: 60px 20px; color: #888; }
+  .emptyState .icon { font-size: 64px; margin-bottom: 16px; }
+
+  #reader { background: var(--bg); color: var(--fg); position: relative; overflow: hidden; perspective: 1400px; }
+  #readerContent {
+    position: absolute; top: 52px; left: 0; right: 0; bottom: 52px;
+    padding: 16px var(--content-margin);
+    font-size: var(--font-size); line-height: var(--line-height);
+    font-family: var(--font-family);
+    word-wrap: break-word; overflow-wrap: break-word; text-align: justify;
+    overflow: hidden; user-select: text; z-index: 2;
+    -webkit-overflow-scrolling: touch;
+    transition: top 0.25s, bottom 0.25s;
+  }
+  #reader.immersive #readerContent { top: 0; bottom: 0; }
+  #readerContent.scrollMode { overflow-y: auto !important; padding-bottom: 100px; }
+  #readerContent.scrollMode > p { margin: 0 0 1em; }
+
+  #pageTitle {
+    position: absolute; top: 52px; left: 0; right: 0;
+    height: 0; overflow: hidden;
+    z-index: 5; pointer-events: none;
+    transition: opacity 0.3s;
+  }
+  #pageTitle.banner {
+    height: 70px;
+    background: linear-gradient(to bottom, var(--bg) 0%, var(--bg) 70%, rgba(0,0,0,0.06) 100%);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 17px; font-weight: 600; color: var(--fg);
+    padding: 0 24px;
+    animation: bannerIn 0.4s ease-out;
+    opacity: 1;
+  }
+  @keyframes bannerIn {
+    0% { opacity: 0; transform: translateY(-10px); }
+    100% { opacity: 1; transform: translateY(0); }
+  }
+  #reader.immersive #pageTitle.banner { opacity: 0; }
+
+  #readerHeader {
+    position: absolute; top: 0; left: 0; right: 0; height: 52px;
+    display: flex; align-items: center; padding: 0 8px;
+    background: var(--bg); color: var(--fg); border-bottom: 1px solid rgba(128,128,128,0.15);
+    z-index: 6; transform: translateY(0); transition: transform 0.25s;
+  }
+  #reader.immersive #readerHeader { transform: translateY(-100%); }
+  #readerHeader button { background: transparent; border: none; color: var(--fg); font-size: 20px; padding: 8px 12px; cursor: pointer; border-radius: 6px; }
+  #chapterTitle {
+    flex: 1; text-align: center; font-size: 13px; font-weight: 500;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px;
+    color: var(--fg); opacity: 0.85;
+  }
+  #readerFooter {
+    position: absolute; bottom: 0; left: 0; right: 0; height: 52px;
+    display: flex; align-items: center; padding: 0 8px;
+    background: var(--bg); color: var(--fg); border-top: 1px solid rgba(128,128,128,0.15);
+    z-index: 6; transform: translateY(0); transition: transform 0.25s;
+  }
+  #reader.immersive #readerFooter { transform: translateY(100%); }
+  #readerFooter button { background: transparent; border: none; color: var(--fg); font-size: 22px; padding: 8px 14px; cursor: pointer; border-radius: 6px; }
+  #readerFooter button:disabled { opacity: 0.3; }
+  #progressLabel { flex: 1; text-align: center; font-size: 12px; opacity: 0.75; }
+
+  #alwaysIndicator {
+    position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
+    background: rgba(0,0,0,0.4); color: white;
+    font-size: 11px; padding: 3px 12px; border-radius: 12px;
+    z-index: 5; pointer-events: none; opacity: 0.8; transition: opacity 0.3s;
+  }
+  #reader.immersive #alwaysIndicator { opacity: 0.55; }
+
+  .tapZone { position: absolute; top: 0; bottom: 0; z-index: 3; }
+  #tapLeft { left: 0; width: 25%; }
+  #tapRight { right: 0; width: 25%; }
+  #tapCenter { left: 25%; right: 25%; }
+  #reader.scrollMode .tapZone { pointer-events: none; }
+
+  .flipLayer {
+    position: absolute;
+    background: var(--bg);
+    color: var(--fg);
+    padding: 16px var(--content-margin);
+    font-size: var(--font-size); line-height: var(--line-height);
+    font-family: var(--font-family);
+    text-align: justify; overflow: hidden;
+    pointer-events: none; backface-visibility: hidden;
+    z-index: 10;
+    box-sizing: border-box;
+    will-change: transform, opacity;
+    transition-property: transform, opacity, box-shadow;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.3, 1);
+  }
+  .flipLayer::after {
+    content: '';
+    position: absolute;
+    top: 0; bottom: 0; width: 40%;
+    pointer-events: none;
+    transition: opacity 0.3s;
+  }
+  .flipLayer.flip-right::after {
+    right: 0;
+    background: linear-gradient(to left, rgba(0,0,0,0.35), transparent);
+  }
+  .flipLayer.flip-left::after {
+    left: 0;
+    background: linear-gradient(to right, rgba(0,0,0,0.35), transparent);
+  }
+
+  #floatTools { position: absolute; right: 12px; bottom: 66px; display: flex; flex-direction: column; gap: 8px; z-index: 7; transition: opacity 0.2s; }
+  #reader.immersive #floatTools { opacity: 0; pointer-events: none; }
+  .floatBtn {
+    width: 42px; height: 42px; border-radius: 50%; background: var(--accent); color: white;
+    border: none; font-size: 17px; box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+    cursor: pointer; display: flex; align-items: center; justify-content: center; opacity: 0.92;
+  }
+  .floatBtn.active { background: #e64a19; }
+
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 40; display: none; opacity: 0; transition: opacity 0.2s; }
+  .overlay.show { display: block; opacity: 1; }
+
+  .sidePanel {
+    position: fixed; top: 0; left: 0; bottom: 0; width: 88%; max-width: 360px;
+    background: #fff; color: #1a1a1a; z-index: 50; transform: translateX(-100%);
+    transition: transform 0.25s ease; display: flex; flex-direction: column;
+    box-shadow: 2px 0 12px rgba(0,0,0,0.2);
+  }
+  .sidePanel.show { transform: translateX(0); }
+  .sidePanel header { padding: 16px; font-weight: 500; border-bottom: 1px solid #eee; background: #fafafa; font-size: 15px; display: flex; align-items: center; justify-content: space-between; }
+  .sidePanel header button { background: none; border: none; font-size: 20px; cursor: pointer; color: #666; }
+  .sidePanel .tabRow { display: flex; border-bottom: 1px solid #eee; }
+  .sidePanel .tabRow button { flex: 1; padding: 12px; border: none; background: none; font-size: 12px; cursor: pointer; color: #888; border-bottom: 2px solid transparent; }
+  .sidePanel .tabRow button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  .sidePanel .panelBody { flex: 1; overflow-y: auto; }
+  .tocItem { padding: 13px 16px; border-bottom: 1px solid #f0f0f0; cursor: pointer; font-size: 13px; color: #333; }
+  .tocItem.current { background: #efebe9; color: #6d4c41; font-weight: 600; }
+
+  .bottomPanel {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    background: #fff; color: #1a1a1a; border-radius: 16px 16px 0 0;
+    z-index: 50; padding: 18px 20px 24px;
+    transform: translateY(100%); transition: transform 0.25s ease;
+    box-shadow: 0 -2px 12px rgba(0,0,0,0.15);
+    max-height: 80vh; overflow-y: auto;
+  }
+  .bottomPanel.show { transform: translateY(0); }
+  .bottomPanel h3 { margin: 14px 0 8px; font-size: 11px; color: #999; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; }
+  .bottomPanel h3:first-child { margin-top: 0; }
+  .themeRow { display: flex; justify-content: space-around; margin-bottom: 6px; }
+  .themeBtn { width: 44px; height: 44px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 500; transition: all 0.15s; }
+  .themeBtn.active { border-color: var(--accent); transform: scale(1.06); }
+  .modeRow { display: flex; gap: 8px; flex-wrap: wrap; }
+  .modeBtn { flex: 1; min-width: 90px; padding: 10px 8px; border: 2px solid #ddd; background: #fafafa; border-radius: 10px; font-size: 12px; cursor: pointer; color: #555; font-family: inherit; }
+  .modeBtn.active { border-color: var(--accent); background: #efebe9; color: var(--accent); font-weight: 600; }
+  .sliderRow { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .sliderRow label { font-size: 12px; color: #666; width: 76px; flex-shrink: 0; }
+  .sliderRow input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .sliderRow .value { width: 42px; text-align: right; font-size: 12px; font-weight: 500; }
+  .fontOption { padding: 8px 12px; border-radius: 8px; border: 1px solid #ddd; font-size: 13px; cursor: pointer; margin-right: 6px; margin-bottom: 6px; display: inline-block; background: #fafafa; }
+  .fontOption.active { border-color: var(--accent); background: #efebe9; }
+  .toggleRow { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; font-size: 13px; }
+  .toggleRow input[type="checkbox"] { width: 44px; height: 24px; appearance: none; background: #ccc; border-radius: 12px; position: relative; cursor: pointer; transition: background 0.2s; }
+  .toggleRow input[type="checkbox"]:checked { background: var(--accent); }
+  .toggleRow input[type="checkbox"]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; background: white; border-radius: 50%; transition: transform 0.2s; }
+  .toggleRow input[type="checkbox"]:checked::after { transform: translateX(20px); }
+
+  #bookSearchResults { padding: 0; }
+  .searchResult { padding: 12px 16px; border-bottom: 1px solid #f0f0f0; cursor: pointer; font-size: 13px; }
+  .searchResult .chapterLabel { font-size: 11px; color: var(--accent); font-weight: 600; margin-bottom: 2px; }
+  .searchResult mark { background: #ffe082; padding: 0 2px; border-radius: 2px; }
+
+  .noteItem { padding: 12px 16px; border-bottom: 1px solid #f0f0f0; font-size: 13px; cursor: pointer; position: relative; }
+  .noteItem .noteChapter { font-size: 11px; color: var(--accent); font-weight: 600; }
+  .noteItem .noteText { margin-top: 4px; color: #333; font-style: italic; }
+  .noteItem .noteDate { font-size: 10px; color: #999; margin-top: 4px; }
+
+  .statCard { background: #f9f9f9; border-radius: 10px; padding: 14px; margin-bottom: 10px; }
+  .statCard .statLabel { font-size: 12px; color: #888; }
+  .statCard .statValue { font-size: 22px; font-weight: 700; color: var(--accent); }
+  .statCard .statSub { font-size: 11px; color: #999; margin-top: 2px; }
+
+  #toast {
+    position: fixed; bottom: 100px; left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: rgba(0,0,0,0.88); color: white;
+    padding: 10px 20px; border-radius: 20px; font-size: 13px;
+    z-index: 100; opacity: 0; transition: all 0.25s;
+    pointer-events: none; max-width: 85%; text-align: center; line-height: 1.4;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  #persistentMenuBtn {
+    position: absolute; top: 12px; right: 12px; z-index: 8;
+    width: 36px; height: 36px; border-radius: 18px;
+    background: rgba(128,128,128,0.3); color: var(--fg);
+    border: none; font-size: 16px; cursor: pointer;
+    display: none; align-items: center; justify-content: center;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  }
+  #reader.immersive #persistentMenuBtn { display: flex; }
+  #eyeTrackingStatus {
+    position: absolute; bottom: 60px; left: 12px;
+    background: rgba(0,0,0,0.6); color: white;
+    font-size: 11px; padding: 3px 10px; border-radius: 10px;
+    z-index: 5; pointer-events: none; display: none;
+  }
+  #eyeTrackingStatus.show { display: block; }
+  #eyeBtn.active { background: #2e7d32 !important; animation: pulse 1.5s infinite; }
+  @keyframes pulse {
+    0%,100% { box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
+    50% { box-shadow: 0 0 16px rgba(46,125,50,0.8); }
+  }
+</style>
+</head>
+<body>
+
+<div id="library" class="view active">
+  <header>
+    <h1>📚 Η Βιβλιοθήκη μου</h1>
+    <div class="header-actions">
+      <button id="statsBtn" title="Στατιστικά">📊</button>
+      <label for="fileInput" id="addBtn" title="Προσθήκη">+</label>
+    </div>
+  </header>
+  <div id="searchBar">
+    <input type="text" id="searchInput" placeholder="🔍 Αναζήτηση βιβλίου...">
+  </div>
+  <div id="filterChips"></div>
+  <div id="booksGrid"></div>
+</div>
+
+<div id="reader" class="view immersive">
+  <div id="readerContent"></div>
+  <div id="pageTitle"></div>
+  <div id="alwaysIndicator"></div>
+  <button id="persistentMenuBtn" aria-label="Menu">☰</button>
+  <div id="eyeTrackingStatus"></div>
+  <div id="tapLeft" class="tapZone"></div>
+  <div id="tapCenter" class="tapZone"></div>
+  <div id="tapRight" class="tapZone"></div>
+  <header id="readerHeader">
+    <button id="backBtn">←</button>
+    <span id="chapterTitle"></span>
+    <button id="settingsBtn" style="font-size:15px;font-weight:600;">Aa</button>
+  </header>
+  <footer id="readerFooter">
+    <button id="prevBtn">‹</button>
+    <span id="progressLabel"></span>
+    <button id="nextBtn">›</button>
+  </footer>
+  <div id="floatTools">
+    <button class="floatBtn" id="tocBtn" title="Περιεχόμενα">☰</button>
+    <button class="floatBtn" id="bookSearchBtn" title="Αναζήτηση">🔍</button>
+    <button class="floatBtn" id="bookmarkBtn" title="Σελιδοδείκτης">☆</button>
+    <button class="floatBtn" id="noteBtn" title="Σημείωση">📝</button>
+    <button class="floatBtn" id="eyeBtn" title="Eye tracking">👁</button>
+  </div>
+</div>
+
+<div id="overlay" class="overlay"></div>
+
+<div id="sidePanel" class="sidePanel">
+  <header>
+    <span id="sidePanelTitle">Περιεχόμενα</span>
+    <button id="closeSidePanel">✕</button>
+  </header>
+  <div class="tabRow">
+    <button data-tab="toc" class="active">📑 Κεφάλαια</button>
+    <button data-tab="bookmarks">🔖 Σελιδοδείκτες</button>
+    <button data-tab="notes">📝 Σημειώσεις</button>
+  </div>
+  <div class="panelBody" id="sidePanelBody"></div>
+</div>
+
+<div id="searchPanel" class="sidePanel">
+  <header>
+    <span>🔍 Αναζήτηση</span>
+    <button id="closeSearchPanel">✕</button>
+  </header>
+  <div style="padding:12px 16px;border-bottom:1px solid #eee;">
+    <input type="text" id="inBookSearchInput" placeholder="Γράψε λέξη-κλειδί..."
+      style="width:100%;padding:10px 14px;border-radius:20px;border:1px solid #ddd;font-size:14px;outline:none;">
+  </div>
+  <div class="panelBody" id="bookSearchResults"></div>
+</div>
+
+<div id="settingsPanel" class="bottomPanel">
+  <h3>ΤΡΟΠΟΣ ΑΛΛΑΓΗΣ ΣΕΛΙΔΑΣ</h3>
+  <div class="modeRow">
+    <button class="modeBtn" data-mode="horizontal">↔ Πλάι (εφέ βιβλίου)</button>
+    <button class="modeBtn" data-mode="vertical">↕ Πάνω-κάτω</button>
+    <button class="modeBtn" data-mode="scroll">↧ Κύλιση</button>
+  </div>
+  <h3>ΘΕΜΑ</h3>
+  <div class="themeRow" id="themeRow"></div>
+  <h3>ΓΡΑΜΜΑΤΟΣΕΙΡΑ</h3>
+  <div id="fontFamilyRow"></div>
+  <h3>ΜΕΓΕΘΟΣ ΓΡΑΜΜΑΤΟΣ</h3>
+  <div class="sliderRow">
+    <label>Μέγεθος</label>
+    <input type="range" id="fontSizeSlider" min="12" max="32" step="1">
+    <span class="value" id="fontSizeValue"></span>
+  </div>
+  <h3>ΔΙΑΣΤΙΧΟ</h3>
+  <div class="sliderRow">
+    <label>Διάστιχο</label>
+    <input type="range" id="lineHeightSlider" min="1.2" max="2.5" step="0.1">
+    <span class="value" id="lineHeightValue"></span>
+  </div>
+  <h3>ΠΕΡΙΘΩΡΙΑ</h3>
+  <div class="sliderRow">
+    <label>Πλάτος</label>
+    <input type="range" id="marginSlider" min="10" max="50" step="2">
+    <span class="value" id="marginValue"></span>
+  </div>
+  <h3>EYE TRACKING (ΠΕΙΡΑΜΑΤΙΚΟ)</h3>
+  <div class="toggleRow">
+    <span>👁 Auto-scroll με κίνηση ματιών</span>
+    <input type="checkbox" id="eyeTrackingToggle">
+  </div>
+  <div style="font-size:11px;color:#999;margin-bottom:8px;line-height:1.4;">
+    Χρειάζεται πρόσβαση κάμερας (το βίντεο μένει κρυφό). Λειτουργεί καλύτερα με καλή φωτεινότητα.
+  </div>
+  <h3>ΕΜΦΑΝΙΣΗ</h3>
+  <div class="toggleRow">
+    <span>Αυτόματο κρύψιμο UI (5 δευτ.)</span>
+    <input type="checkbox" id="autoHideToggle">
+  </div>
+  <div class="toggleRow">
+    <span>Εμφάνιση αριθμών σελίδων</span>
+    <input type="checkbox" id="pageNumbersToggle">
+  </div>
+</div>
+
+<div id="statsPanel" class="bottomPanel">
+  <h3>📊 ΣΤΑΤΙΣΤΙΚΑ</h3>
+  <div id="statsBody"></div>
+  <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;">
+    <button id="exportBtn" style="flex:1;padding:10px;border-radius:8px;border:1px solid var(--accent);background:#fff;color:var(--accent);font-size:13px;cursor:pointer;">⬇ Εξαγωγή</button>
+    <button id="importBtn" style="flex:1;padding:10px;border-radius:8px;border:1px solid var(--accent);background:#fff;color:var(--accent);font-size:13px;cursor:pointer;">⬆ Εισαγωγή</button>
+  </div>
+</div>
+
+<div id="noteModal" class="bottomPanel" style="max-height:60vh;">
+  <h3>📝 ΣΗΜΕΙΩΣΗ</h3>
+  <div id="notePreview" style="font-size:12px;color:#999;margin-bottom:10px;font-style:italic;"></div>
+  <textarea id="noteInput" rows="4" placeholder="Γράψε τη σημείωσή σου..."
+    style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px;font-family:inherit;resize:vertical;outline:none;"></textarea>
+  <div style="display:flex;gap:10px;margin-top:12px;">
+    <button id="deleteNoteBtn" style="padding:10px;border-radius:8px;border:1px solid #e53935;background:#fff;color:#e53935;cursor:pointer;display:none;">🗑</button>
+    <button id="cancelNote" style="flex:1;padding:10px;border-radius:8px;border:1px solid #ddd;background:#fff;cursor:pointer;">Άκυρο</button>
+    <button id="saveNote" style="flex:1;padding:10px;border-radius:8px;border:none;background:var(--accent);color:#fff;cursor:pointer;">Αποθήκευση</button>
+  </div>
+</div>
+
+<div id="contextMenu" style="display:none;position:fixed;z-index:80;background:#fff;border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,0.25);overflow:hidden;min-width:180px;">
+  <div id="ctxCategory" style="padding:12px 16px;cursor:pointer;font-size:14px;border-bottom:1px solid #f0f0f0;">📁 Κατηγορία</div>
+  <div id="ctxExport" style="padding:12px 16px;cursor:pointer;font-size:14px;border-bottom:1px solid #f0f0f0;">⬇ Εξαγωγή TXT</div>
+  <div id="ctxDelete" style="padding:12px 16px;cursor:pointer;font-size:14px;color:#e53935;">🗑 Διαγραφή</div>
+</div>
+
+<input type="file" id="fileInput" accept=".txt,.pdf,text/plain,application/pdf" multiple
+  style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;">
+<input type="file" id="importDataInput" accept=".json,application/json" style="display:none;">
+<div id="toast"></div>
+<script>
+// ==================== PDF.JS WORKER ====================
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+// ==================== DB ====================
+const DB_NAME = 'novelReaderDB', DB_VERSION = 2;
+const BOOKS_STORE = 'books', BOOKMARKS_STORE = 'bookmarks', NOTES_STORE = 'notes';
+let dbPromise = null;
+function getDB() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = e => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(BOOKS_STORE)) db.createObjectStore(BOOKS_STORE, { keyPath: 'id' });
+        if (!db.objectStoreNames.contains(BOOKMARKS_STORE)) db.createObjectStore(BOOKMARKS_STORE, { keyPath: 'id' });
+        if (!db.objectStoreNames.contains(NOTES_STORE)) db.createObjectStore(NOTES_STORE, { keyPath: 'id' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  return dbPromise;
+}
+function dbTx(store, mode, fn) {
+  return getDB().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(store, mode);
+    const req = fn(tx.objectStore(store));
+    tx.oncomplete = () => resolve(req ? req.result : undefined);
+    tx.onerror = () => reject(tx.error);
+  }));
+}
+const dbGetAll = s => dbTx(s, 'readonly', os => os.getAll());
+const dbPut = (s, v) => dbTx(s, 'readwrite', os => os.put(v));
+const dbDelete = (s, id) => dbTx(s, 'readwrite', os => os.delete(id));
+
+// ==================== FILE READ ====================
+async function readFileAsText(file) {
+  const buf = await new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+    r.readAsArrayBuffer(file);
+  });
+  const bytes = new Uint8Array(buf);
+  if (bytes.length >= 2) {
+    if (bytes[0] === 0xFF && bytes[1] === 0xFE) return new TextDecoder('utf-16le').decode(buf);
+    if (bytes[0] === 0xFE && bytes[1] === 0xFF) return new TextDecoder('utf-16be').decode(buf);
+    if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF)
+      return new TextDecoder('utf-8').decode(buf);
+  }
+  let text = new TextDecoder('utf-8').decode(buf);
+  const badChars = (text.match(/\uFFFD/g) || []).length;
+  if (badChars > 5 && badChars / Math.max(text.length, 1) > 0.005) {
+    for (const enc of ['windows-1253', 'iso-8859-7']) {
+      try {
+        const alt = new TextDecoder(enc).decode(buf);
+        if ((alt.match(/\uFFFD/g) || []).length < badChars) { text = alt; break; }
+      } catch (e) {}
+    }
+  }
+  return text;
+}
+
+// ==================== PDF EXTRACTION ====================
+async function extractPdfChapters(arrayBuffer) {
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) }).promise;
+  const chapters = [];
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const textContent = await page.getTextContent();
+    let text = '';
+    let lastY = null;
+    for (const item of textContent.items) {
+      if (!('str' in item)) continue;
+      const y = item.transform[5];
+      if (lastY !== null && Math.abs(y - lastY) > 5) text += '\n';
+      else if (lastY !== null) text += ' ';
+      text += item.str;
+      lastY = y;
+    }
+    chapters.push({ title: `Σελίδα ${i}`, body: text.trim() || '(κενή σελίδα)' });
+  }
+  return chapters;
+}
+
+// ==================== TXT PARSER ====================
+function parseChapters(rawText) {
+  const text = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!text) return [];
+  const re = /^[ \t]*((?:ΚΕΦΑΛΑΙΟ|Κεφάλαιο|Κεφ\.|CHAPTER|Chapter|Ch\.)\s+[0-9IVXLCDM]+[^\n]*|第\s*\d+\s*[章回][^\n]*)/gm;
+  const matches = [];
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    matches.push({ start: m.index, end: m.index + m[0].length, title: m[1].trim() });
+  }
+  if (matches.length < 2) return [{ title: 'Κείμενο', body: text }];
+  const chapters = [];
+  if (matches[0].start > 50) {
+    const prologue = text.substring(0, matches[0].start).trim();
+    if (prologue.length > 0) chapters.push({ title: 'Αρχή', body: prologue });
+  }
+  for (let i = 0; i < matches.length; i++) {
+    const start = matches[i].end;
+    const end = i + 1 < matches.length ? matches[i + 1].start : text.length;
+    chapters.push({ title: matches[i].title, body: text.substring(start, end).trim() || '(κενό)' });
+  }
+  return chapters;
+}
+
+// ==================== STATE ====================
+let books = [], allCategories = [], currentFilter = 'all', currentSearch = '';
+let currentBook = null, currentChapter = 0, currentPageIndex = 0;
+let currentPages = [], currentPageOffsets = [];
+let saveTimeout = null, paginationTimer = null, uiHideTimer = null;
+let currentBookmarks = [], currentNotes = [];
+let lastBookmarkCheck = 0, scrollCooldown = false;
+let flipInProgress = false;
+
+const settings = {
+  theme: 0, fontSize: 18, lineHeight: 1.7, margin: 22, fontFamily: 'sans',
+  pageMode: 'horizontal', autoHideUI: true, showPageNumbers: true,
+  eyeTracking: false,
+};
+const THEMES = [
+  { name: 'Λευκό', bg: '#ffffff', fg: '#1a1a1a' },
+  { name: 'Sepia', bg: '#f4ecd8', fg: '#3b2f2f' },
+  { name: 'Σκούρο', bg: '#1a1a1a', fg: '#d0d0d0' },
+  { name: 'Πράσινο', bg: '#cce8cf', fg: '#1a3d1f' },
+  { name: 'Μπεζ', bg: '#f5e6d3', fg: '#3e2723' },
+  { name: 'Μπλε', bg: '#d6e4f0', fg: '#1a237e' },
+];
+const FONTS = [
+  { id: 'sans', name: 'Default', family: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif' },
+  { id: 'serif', name: 'Serif', family: 'Georgia, "Times New Roman", "Noto Serif", serif' },
+  { id: 'mono', name: 'Mono', family: '"Courier New", "Noto Sans Mono", monospace' },
+];
+const $ = id => document.getElementById(id);
+
+function showToast(msg, duration = 2800) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._timeout);
+  t._timeout = setTimeout(() => t.classList.remove('show'), duration);
+}
+function generateId() { return Date.now().toString() + '_' + Math.random().toString(36).slice(2, 8); }
+
+// ==================== SETTINGS ====================
+function loadSettings() {
+  try { const s = JSON.parse(localStorage.getItem('readerSettingsPro') || '{}'); Object.assign(settings, s); } catch (e) {}
+  settings.eyeTracking = false;
+  applySettings();
+}
+function saveSettings() { localStorage.setItem('readerSettingsPro', JSON.stringify(settings)); }
+function applySettings() {
+  const t = THEMES[settings.theme] || THEMES[0];
+  const f = FONTS.find(x => x.id === settings.fontFamily) || FONTS[0];
+  const root = document.documentElement.style;
+  root.setProperty('--bg', t.bg);
+  root.setProperty('--fg', t.fg);
+  root.setProperty('--font-size', settings.fontSize + 'px');
+  root.setProperty('--line-height', settings.lineHeight);
+  root.setProperty('--content-margin', settings.margin + 'px');
+  root.setProperty('--font-family', f.family);
+
+  $('fontSizeSlider').value = settings.fontSize; $('fontSizeValue').textContent = settings.fontSize;
+  $('lineHeightSlider').value = settings.lineHeight; $('lineHeightValue').textContent = settings.lineHeight.toFixed(1);
+  $('marginSlider').value = settings.margin; $('marginValue').textContent = settings.margin;
+  $('autoHideToggle').checked = settings.autoHideUI;
+  $('pageNumbersToggle').checked = settings.showPageNumbers;
+  const etog = $('eyeTrackingToggle');
+  if (etog) etog.checked = !!settings.eyeTracking;
+
+  document.querySelectorAll('.themeBtn').forEach((el, i) => el.classList.toggle('active', i === settings.theme));
+  document.querySelectorAll('.fontOption').forEach(el => el.classList.toggle('active', el.dataset.font === settings.fontFamily));
+  document.querySelectorAll('.modeBtn').forEach(el => el.classList.toggle('active', el.dataset.mode === settings.pageMode));
+
+  $('progressLabel').style.visibility = settings.showPageNumbers ? 'visible' : 'hidden';
+}
+
+// ==================== LIBRARY ====================
+async function loadBooks() {
+  books = await dbGetAll(BOOKS_STORE);
+  books.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+  allCategories = [...new Set(books.map(b => b.category).filter(Boolean))];
+  renderFilterChips();
+  renderLibrary();
+}
+function renderFilterChips() {
+  const container = $('filterChips');
+  const cats = ['all', ...allCategories];
+  container.innerHTML = '';
+  cats.forEach(cat => {
+    const btn = document.createElement('button');
+    btn.className = 'chip' + (currentFilter === cat ? ' active' : '');
+    btn.textContent = cat === 'all' ? 'Όλα' : cat;
+    btn.addEventListener('click', () => { currentFilter = cat; renderFilterChips(); renderLibrary(); });
+    container.appendChild(btn);
+  });
+}
+function renderLibrary() {
+  const grid = $('booksGrid');
+  grid.innerHTML = '';
+  let filtered = books;
+  if (currentFilter !== 'all') filtered = filtered.filter(b => b.category === currentFilter);
+  if (currentSearch.trim()) {
+    const q = currentSearch.trim().toLowerCase();
+    filtered = filtered.filter(b => b.title.toLowerCase().includes(q));
+  }
+  if (filtered.length === 0) {
+    grid.innerHTML = `<div class="emptyState"><div class="icon">📖</div>
+      <p>${books.length === 0 ? 'Δεν έχεις προσθέσει βιβλία ακόμα.' : 'Δεν βρέθηκαν βιβλία.'}</p>
+      ${books.length === 0 ? '<p style="font-size:13px;">Πάτησε <b>+</b> για να προσθέσεις .txt ή .pdf</p>' : ''}
+    </div>`;
+    return;
+  }
+  const colors = [['#7986cb','#3f51b5'],['#4db6ac','#009688'],['#ff8a65','#e64a19'],['#ba68c8','#8e24aa'],['#f06292','#c2185b'],['#64b5f6','#1976d2'],['#aed581','#689f38'],['#ffb74d','#f57c00']];
+  filtered.forEach((book, idx) => {
+    const card = document.createElement('div');
+    card.className = 'bookCard';
+    const [c1, c2] = colors[idx % colors.length];
+    const total = book.chapters.length;
+    const progress = total > 0 ? ((book.chapter || 0) + 1) / total : 0;
+    const isFinished = progress >= 0.99;
+    card.innerHTML = `
+      <div class="bookCover" style="background: linear-gradient(135deg, ${c1}, ${c2});">${escapeHtml(book.title)}</div>
+      ${book.category ? `<span class="bookBadge">${escapeHtml(book.category)}</span>` : ''}
+      <div class="bookTitle">${escapeHtml(book.title)}${isFinished ? ' ✅' : ''}</div>
+      <div class="progressBar"><div style="width:${Math.min(progress*100,100)}%"></div></div>`;
+    card.addEventListener('click', () => openBook(book));
+    let pressTimer;
+    card.addEventListener('pointerdown', e => { pressTimer = setTimeout(() => showContextMenu(e, book), 600); });
+    card.addEventListener('pointerup', () => clearTimeout(pressTimer));
+    card.addEventListener('pointerleave', () => clearTimeout(pressTimer));
+    grid.appendChild(card);
+  });
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+let ctxBook = null;
+function showContextMenu(e, book) {
+  ctxBook = book;
+  const menu = $('contextMenu');
+  menu.style.display = 'block';
+  menu.style.left = Math.min(e.clientX || 50, window.innerWidth - 200) + 'px';
+  menu.style.top = Math.min(e.clientY || 100, window.innerHeight - 160) + 'px';
+}
+function hideContextMenu() { $('contextMenu').style.display = 'none'; }
+async function deleteBook(id) {
+  if (!confirm('Να διαγραφεί το βιβλίο;')) return;
+  await dbDelete(BOOKS_STORE, id);
+  await loadBooks();
+  showToast('Το βιβλίο διαγράφηκε');
+}
+async function exportBookTxt(book) {
+  const text = book.chapters.map(ch => `${ch.title}\n\n${ch.body}\n\n`).join('');
+  downloadFile(`${book.title}.txt`, text);
+}
+function downloadFile(filename, text) {
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ==================== IMPORT ====================
+async function importFiles(files) {
+  let count = 0;
+  const errors = [];
+  for (const file of files) {
+    try {
+      if (file.size === 0) { errors.push(`${file.name}: κενό`); continue; }
+      if (file.size > 50 * 1024 * 1024) { errors.push(`${file.name}: πολύ μεγάλο`); continue; }
+      const ext = file.name.split('.').pop().toLowerCase();
+      let chapters;
+      if (ext === 'pdf' || file.type === 'application/pdf') {
+        const buf = await file.arrayBuffer();
+        chapters = await extractPdfChapters(buf);
+      } else {
+        const text = await readFileAsText(file);
+        if (!text || text.trim().length === 0) { errors.push(`${file.name}: δεν έχει κείμενο`); continue; }
+        chapters = parseChapters(text);
+      }
+      if (chapters.length === 0) { errors.push(`${file.name}: δεν βρέθηκε κείμενο`); continue; }
+      const book = {
+        id: generateId(),
+        title: file.name.replace(/\.[^.]+$/, '') || 'Χωρίς τίτλο',
+        chapters, chapter: 0, page: 0, charOffset: 0,
+        addedAt: Date.now(), category: '',
+      };
+      await dbPut(BOOKS_STORE, book);
+      count++;
+    } catch (e) {
+      errors.push(`${file.name}: ${e.message || 'σφάλμα'}`);
+    }
+  }
+  await loadBooks();
+  if (count > 0) showToast(`✅ Προστέθη${count === 1 ? 'κε 1 βιβλίο' : 'καν ' + count}`);
+  if (errors.length > 0) showToast(`⚠ ${errors.join(' · ')}`, 5000);
+}
+
+// ==================== PAGINATION ====================
+function getContentMetrics() {
+  const el = $('readerContent');
+  const cs = getComputedStyle(el);
+  return {
+    width: Math.max(50, el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)),
+    height: Math.max(50, el.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0)),
+  };
+}
+function paginateText(text, width, height, style) {
+  if (!text || text.trim().length === 0) return { pages: [''], offsets: [0] };
+  const measurer = document.createElement('div');
+  measurer.style.cssText = `position:fixed;top:-99999px;left:-99999px;width:${width}px;
+    height:auto;font-size:${style.fontSize};line-height:${style.lineHeight};
+    font-family:${style.fontFamily};white-space:pre-wrap;overflow-wrap:break-word;
+    word-wrap:break-word;text-align:justify;padding:0;margin:0;box-sizing:border-box;
+    visibility:hidden;pointer-events:none;`;
+  document.body.appendChild(measurer);
+  const pages = [], offsets = [];
+  let remaining = text, baseOffset = 0, safety = 0;
+  while (remaining.length > 0 && safety < 5000) {
+    safety++;
+    offsets.push(baseOffset);
+    measurer.textContent = remaining;
+    if (measurer.getBoundingClientRect().height <= height + 1) { pages.push(remaining); break; }
+    let lo = 0, hi = remaining.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      measurer.textContent = remaining.substring(0, mid);
+      if (measurer.getBoundingClientRect().height <= height + 1) lo = mid;
+      else hi = mid - 1;
+    }
+    let cut = Math.max(1, lo);
+    const lastSpace = Math.max(remaining.lastIndexOf(' ', cut), remaining.lastIndexOf('\n', cut));
+    if (lastSpace > cut * 0.7 && lastSpace > 0) cut = lastSpace;
+    pages.push(remaining.substring(0, cut));
+    const afterCut = remaining.substring(cut);
+    const stripped = afterCut.replace(/^\s+/, '');
+    baseOffset += cut + (afterCut.length - stripped.length);
+    remaining = stripped;
+  }
+  document.body.removeChild(measurer);
+  if (pages.length === 0) { pages.push(text); offsets.push(0); }
+  return { pages, offsets };
+}
+function findPageByOffset(offset) {
+  for (let i = currentPageOffsets.length - 1; i >= 0; i--) {
+    if (currentPageOffsets[i] <= offset) return i;
+  }
+  return 0;
+}
+
+// ==================== READER ====================
+async function openBook(book) {
+  currentBook = book;
+  currentChapter = book.chapter || 0;
+  if (currentChapter < 0 || currentChapter >= book.chapters.length) currentChapter = 0;
+  currentPageIndex = 0;
+  currentPages = []; currentPageOffsets = [];
+  $('library').classList.remove('active');
+  $('reader').classList.add('active');
+  $('reader').classList.add('immersive');
+  await loadBookmarksAndNotes();
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  loadChapter(book.charOffset || 0, true);
+}
+function closeBook() {
+  savePosition();
+  if (eyeTracker && eyeTracker.active) stopEyeTracking();
+  currentBook = null;
+  $('reader').classList.remove('active');
+  $('reader').classList.remove('immersive');
+  $('reader').classList.remove('scrollMode');
+  $('library').classList.add('active');
+  closeAllPanels();
+  loadBooks();
+}
+function getCurrentStyle() {
+  const cs = getComputedStyle(document.documentElement);
+  return {
+    fontSize: cs.getPropertyValue('--font-size').trim(),
+    lineHeight: cs.getPropertyValue('--line-height').trim(),
+    fontFamily: cs.getPropertyValue('--font-family').trim(),
+  };
+}
+let book_chapter_snapshot = -1;
+function loadChapter(targetOffset = null, initial = false) {
+  if (!currentBook) return;
+  const ch = currentBook.chapters[currentChapter];
+  $('chapterTitle').textContent = ch.title;
+  if (targetOffset === null) targetOffset = currentBook.charOffset || 0;
+  $('reader').classList.toggle('scrollMode', settings.pageMode === 'scroll');
+  const content = $('readerContent');
+  if (settings.pageMode === 'scroll') {
+    renderScrollMode(content, ch.body, targetOffset);
+  } else {
+    content.classList.remove('scrollMode');
+    content.style.overflowY = 'hidden';
+    content.style.whiteSpace = 'pre-wrap';
+    const metrics = getContentMetrics();
+    const result = paginateText(ch.body, metrics.width, metrics.height, getCurrentStyle());
+    currentPages = result.pages;
+    currentPageOffsets = result.offsets;
+    currentPageIndex = findPageByOffset(targetOffset);
+    renderCurrentPage();
+  }
+  renderSidePanel();
+  if (!initial || currentBook.chapter !== book_chapter_snapshot) {
+    showChapterBanner(ch.title);
+  }
+  book_chapter_snapshot = currentChapter;
+}
+function showChapterBanner(title) {
+  const el = $('pageTitle');
+  el.textContent = title;
+  el.classList.add('banner');
+  clearTimeout(el._timeout);
+  el._timeout = setTimeout(() => {
+    el.classList.remove('banner');
+  }, 1800);
+}
+function renderScrollMode(content, body, targetOffset) {
+  content.classList.add('scrollMode');
+  content.style.whiteSpace = 'normal';
+  content.innerHTML = '';
+  const paras = body.split(/\n+/);
+  let offset = 0;
+  const elems = [];
+  for (const para of paras) {
+    if (!para.trim()) { offset += 1; continue; }
+    const p = document.createElement('p');
+    p.textContent = para;
+    p.dataset.offset = offset;
+    content.appendChild(p);
+    elems.push({ el: p, offset });
+    offset += para.length + 1;
+  }
+  if (targetOffset > 0) {
+    let target = null;
+    for (const e of elems) { if (e.offset <= targetOffset) target = e.el; else break; }
+    if (target) {
+      requestAnimationFrame(() => {
+        const targetRect = target.getBoundingClientRect();
+        const contentRect = content.getBoundingClientRect();
+        content.scrollTop = content.scrollTop + (targetRect.top - contentRect.top);
+        setTimeout(() => updateBookmarkButton(), 30);
+      });
+    } else { content.scrollTop = 0; setTimeout(() => updateBookmarkButton(), 30); }
+  } else { content.scrollTop = 0; setTimeout(() => updateBookmarkButton(), 30); }
+}
+function renderCurrentPage() {
+  if (!currentBook) return;
+  $('readerContent').textContent = currentPages[currentPageIndex] || '';
+  updateProgressLabel();
+  updateFooterButtons();
+  updateBookmarkButton();
+}
+function updateProgressLabel() {
+  if (!currentBook) return;
+  const totalCh = currentBook.chapters.length;
+  let text;
+  if (settings.pageMode === 'scroll') {
+    text = `Κεφ. ${currentChapter + 1}/${totalCh}`;
+  } else {
+    const totalPg = currentPages.length;
+    const overall = ((currentChapter + (currentPageIndex + 1) / Math.max(1, totalPg)) / totalCh) * 100;
+    text = `Σελ. ${currentPageIndex + 1}/${totalPg} · Κεφ. ${currentChapter + 1}/${totalCh} · ${overall.toFixed(0)}%`;
+  }
+  $('progressLabel').textContent = text;
+  if (settings.pageMode === 'scroll') {
+    $('alwaysIndicator').textContent = `Κεφ. ${currentChapter + 1}/${totalCh}`;
+  } else {
+    $('alwaysIndicator').textContent = `${currentPageIndex + 1}/${currentPages.length} · Κεφ. ${currentChapter + 1}/${totalCh}`;
+  }
+}
+function updateFooterButtons() {
+  if (!currentBook) return;
+  const totalCh = currentBook.chapters.length;
+  if (settings.pageMode === 'scroll') {
+    $('prevBtn').disabled = currentChapter === 0;
+    $('nextBtn').disabled = currentChapter === totalCh - 1;
+    return;
+  }
+  const atFirst = currentChapter === 0 && currentPageIndex === 0;
+  const atLast = currentChapter === totalCh - 1 && currentPageIndex === currentPages.length - 1;
+  $('prevBtn').disabled = atFirst;
+  $('nextBtn').disabled = atLast;
+}
+function getCurrentCharOffset() {
+  if (!currentBook) return 0;
+  if (settings.pageMode === 'scroll') {
+    const rc = $('readerContent');
+    const containerTop = rc.getBoundingClientRect().top;
+    for (const p of rc.children) {
+      const rect = p.getBoundingClientRect();
+      if (rect.bottom >= containerTop + 10) return parseInt(p.dataset.offset) || 0;
+    }
+    return 0;
+  }
+  return currentPageOffsets[currentPageIndex] || 0;
+}
+function getCurrentPagePreview() {
+  return ($('readerContent').textContent || '').trim().substring(0, 60);
+}
+
+// ==================== BOOK FLIP ANIMATION ====================
+function animateBookFlip(direction, newText, onComplete) {
+  if (flipInProgress) return;
+  flipInProgress = true;
+  const reader = $('reader');
+  const content = $('readerContent');
+  const cs = getComputedStyle(content);
+  const rect = content.getBoundingClientRect();
+
+  const layer = document.createElement('div');
+  layer.className = 'flipLayer';
+  layer.style.top = rect.top + 'px';
+  layer.style.left = rect.left + 'px';
+  layer.style.width = rect.width + 'px';
+  layer.style.height = rect.height + 'px';
+  layer.style.padding = cs.padding;
+  layer.style.background = cs.backgroundColor || getComputedStyle(document.documentElement).getPropertyValue('--bg');
+
+  if (direction === 'next') {
+    layer.textContent = content.textContent;
+    layer.classList.add('flip-right');
+    layer.style.transformOrigin = 'left center';
+    layer.style.transform = 'rotateY(0deg)';
+    layer.style.boxShadow = '4px 0 15px rgba(0,0,0,0.15)';
+    reader.appendChild(layer);
+
+    content.textContent = newText;
+
+    void layer.offsetWidth;
+    layer.style.transitionDuration = '0.45s';
+    layer.style.transform = 'rotateY(-175deg)';
+    layer.style.boxShadow = '-15px 0 30px rgba(0,0,0,0.35)';
+    layer.style.opacity = '0.4';
+
+    setTimeout(() => {
+      layer.remove();
+      flipInProgress = false;
+      onComplete && onComplete();
+    }, 470);
+  } else {
+    layer.textContent = newText;
+    layer.classList.add('flip-left');
+    layer.style.transformOrigin = 'left center';
+    layer.style.transform = 'rotateY(-175deg)';
+    layer.style.opacity = '0.4';
+    layer.style.boxShadow = '-15px 0 30px rgba(0,0,0,0.35)';
+    reader.appendChild(layer);
+
+    void layer.offsetWidth;
+    layer.style.transitionDuration = '0.45s';
+    layer.style.transform = 'rotateY(0deg)';
+    layer.style.opacity = '1';
+    layer.style.boxShadow = '4px 0 15px rgba(0,0,0,0.15)';
+
+    setTimeout(() => {
+      content.textContent = newText;
+      layer.remove();
+      flipInProgress = false;
+      onComplete && onComplete();
+    }, 470);
+  }
+}
+
+// ==================== PAGE NAVIGATION ====================
+function goNextPage() {
+  if (!currentBook || flipInProgress) return;
+  if (settings.pageMode === 'scroll') {
+    $('readerContent').scrollBy({ top: $('readerContent').clientHeight * 0.85, behavior: 'smooth' });
+    return;
+  }
+  if (currentPageIndex < currentPages.length - 1) {
+    const newText = currentPages[currentPageIndex + 1];
+    currentPageIndex++;
+    if (settings.pageMode === 'horizontal') {
+      animateBookFlip('next', newText, () => {
+        updateProgressLabel();
+        updateFooterButtons();
+        updateBookmarkButton();
+        savePosition();
+      });
+    } else {
+      renderCurrentPage();
+      savePosition();
+    }
+  } else if (currentChapter < currentBook.chapters.length - 1) {
+    savePosition();
+    currentChapter++;
+    loadChapter(0, false);
+    savePosition();
+  }
+}
+function goPrevPage() {
+  if (!currentBook || flipInProgress) return;
+  if (settings.pageMode === 'scroll') {
+    $('readerContent').scrollBy({ top: -$('readerContent').clientHeight * 0.85, behavior: 'smooth' });
+    return;
+  }
+  if (currentPageIndex > 0) {
+    const newText = currentPages[currentPageIndex - 1];
+    currentPageIndex--;
+    if (settings.pageMode === 'horizontal') {
+      animateBookFlip('prev', newText, () => {
+        updateProgressLabel();
+        updateFooterButtons();
+        updateBookmarkButton();
+        savePosition();
+      });
+    } else {
+      renderCurrentPage();
+      savePosition();
+    }
+  } else if (currentChapter > 0) {
+    currentChapter--;
+    loadChapter(0, false);
+    currentPageIndex = Math.max(0, currentPages.length - 1);
+    renderCurrentPage();
+    savePosition();
+  }
+}
+function goToChapter(idx) {
+  if (!currentBook || idx < 0 || idx >= currentBook.chapters.length) return;
+  savePosition();
+  currentChapter = idx;
+  currentPageIndex = 0;
+  currentPages = []; currentPageOffsets = [];
+  loadChapter(0, false);
+  savePosition();
+  closeAllPanels();
+}
+function savePosition() {
+  if (!currentBook) return;
+  currentBook.chapter = currentChapter;
+  currentBook.charOffset = getCurrentCharOffset();
+  currentBook.page = currentPageIndex;
+  dbPut(BOOKS_STORE, currentBook).catch(e => console.error(e));
+  updateReadingStats();
+}
+function scheduleSave() {
+  clearTimeout(saveTimeout);
+  saveTimeout = setTimeout(savePosition, 500);
+}
+
+// ==================== BOOKMARKS ====================
+async function loadBookmarksAndNotes() {
+  if (!currentBook) return;
+  const [bm, nt] = await Promise.all([dbGetAll(BOOKMARKS_STORE), dbGetAll(NOTES_STORE)]);
+  currentBookmarks = bm.filter(b => b.bookId === currentBook.id);
+  currentNotes = nt.filter(n => n.bookId === currentBook.id);
+}
+function isCurrentPageBookmarked() {
+  const off = getCurrentCharOffset();
+  return currentBookmarks.some(b => b.chapter === currentChapter && b.charOffset === off);
+}
+function updateBookmarkButton() {
+  const btn = $('bookmarkBtn');
+  if (isCurrentPageBookmarked()) { btn.textContent = '★'; btn.classList.add('active'); }
+  else { btn.textContent = '☆'; btn.classList.remove('active'); }
+}
+async function toggleBookmark() {
+  if (!currentBook) return;
+  const off = getCurrentCharOffset();
+  const existing = currentBookmarks.find(b => b.chapter === currentChapter && b.charOffset === off);
+  if (existing) {
+    await dbDelete(BOOKMARKS_STORE, existing.id);
+    currentBookmarks = currentBookmarks.filter(b => b.id !== existing.id);
+    showToast('Ο σελιδοδείκτης αφαιρέθηκε');
+  } else {
+    const bm = {
+      id: generateId(), bookId: currentBook.id, chapter: currentChapter,
+      charOffset: off, chapterTitle: currentBook.chapters[currentChapter].title,
+      preview: getCurrentPagePreview(), createdAt: Date.now(),
+    };
+    await dbPut(BOOKMARKS_STORE, bm);
+    currentBookmarks.push(bm);
+    showToast('★ Σελιδοδείκτης στη σελίδα');
+  }
+  updateBookmarkButton();
+  renderSidePanel();
+}
+function jumpToBookmark(bm) {
+  if (!currentBook) return;
+  savePosition();
+  currentChapter = bm.chapter;
+  currentPageIndex = 0;
+  currentPages = []; currentPageOffsets = [];
+  loadChapter(bm.charOffset, false);
+  savePosition();
+  closeAllPanels();
+  hideUI();
+}
+
+// ==================== NOTES ====================
+function openNoteModal() {
+  if (!currentBook) return;
+  const off = getCurrentCharOffset();
+  const existing = currentNotes.find(n => n.chapter === currentChapter && n.charOffset === off);
+  $('notePreview').textContent = '📄 "' + getCurrentPagePreview().substring(0, 40) + '..."';
+  $('noteInput').value = existing ? existing.text : '';
+  $('deleteNoteBtn').style.display = existing ? 'block' : 'none';
+  $('deleteNoteBtn').onclick = existing ? async () => {
+    if (!confirm('Να διαγραφεί η σημείωση;')) return;
+    await dbDelete(NOTES_STORE, existing.id);
+    currentNotes = currentNotes.filter(n => n.id !== existing.id);
+    closeAllPanels(); renderSidePanel(); showToast('Η σημείωση διαγράφηκε');
+  } : null;
+  openPanel('noteModal');
+  setTimeout(() => $('noteInput').focus(), 300);
+}
+async function saveNote() {
+  if (!currentBook) return;
+  const text = $('noteInput').value.trim();
+  if (!text) { showToast('Η σημείωση είναι κενή'); return; }
+  const off = getCurrentCharOffset();
+  const existing = currentNotes.find(n => n.chapter === currentChapter && n.charOffset === off);
+  const note = {
+    id: existing ? existing.id : generateId(),
+    bookId: currentBook.id, chapter: currentChapter, charOffset: off,
+    chapterTitle: currentBook.chapters[currentChapter].title,
+    preview: getCurrentPagePreview(), text, createdAt: Date.now(),
+  };
+  await dbPut(NOTES_STORE, note);
+  if (existing) currentNotes = currentNotes.map(n => n.id === note.id ? note : n);
+  else currentNotes.push(note);
+  closeAllPanels(); showToast('📝 Η σημείωση αποθηκεύτηκε'); renderSidePanel();
+}
+function jumpToNote(nt) {
+  if (!currentBook) return;
+  savePosition();
+  currentChapter = nt.chapter;
+  currentPageIndex = 0;
+  currentPages = []; currentPageOffsets = [];
+  loadChapter(nt.charOffset, false);
+  savePosition();
+  closeAllPanels(); hideUI();
+}
+
+// ==================== SIDE PANEL ====================
+let activeSideTab = 'toc';
+function renderSidePanel() {
+  if (!currentBook) return;
+  const body = $('sidePanelBody');
+  body.innerHTML = '';
+  document.querySelectorAll('.tabRow button').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === activeSideTab));
+  if (activeSideTab === 'toc') {
+    $('sidePanelTitle').textContent = `📑 Κεφάλαια (${currentBook.chapters.length})`;
+    currentBook.chapters.forEach((ch, i) => {
+      const item = document.createElement('div');
+      item.className = 'tocItem' + (i === currentChapter ? ' current' : '');
+      item.textContent = ch.title || `Κεφ. ${i + 1}`;
+      item.addEventListener('click', () => goToChapter(i));
+      body.appendChild(item);
+    });
+  } else if (activeSideTab === 'bookmarks') {
+    $('sidePanelTitle').textContent = `🔖 Σελιδοδείκτες (${currentBookmarks.length})`;
+    if (currentBookmarks.length === 0) {
+      body.innerHTML = '<div style="padding:40px 20px;text-align:center;color:#999;font-size:13px;">Δεν έχεις σελιδοδείκτες.<br>Πάτα ☆ στη σελίδα που θέλεις.</div>';
+    } else {
+      currentBookmarks.sort((a,b) => a.chapter - b.chapter || a.charOffset - b.charOffset).forEach(bm => {
+        const item = document.createElement('div');
+        item.className = 'tocItem';
+        item.innerHTML = `<div style="font-size:11px;color:var(--accent);font-weight:600;">★ ${escapeHtml(bm.chapterTitle)}</div>
+          <div style="font-size:12px;color:#666;margin-top:3px;font-style:italic;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">"${escapeHtml(bm.preview || '')}..."</div>`;
+        item.addEventListener('click', () => jumpToBookmark(bm));
+        body.appendChild(item);
+      });
+    }
+  } else if (activeSideTab === 'notes') {
+    $('sidePanelTitle').textContent = `📝 Σημειώσεις (${currentNotes.length})`;
+    if (currentNotes.length === 0) {
+      body.innerHTML = '<div style="padding:40px 20px;text-align:center;color:#999;font-size:13px;">Δεν έχεις σημειώσεις.<br>Πάτα 📝 στη σελίδα.</div>';
+    } else {
+      currentNotes.sort((a,b) => a.chapter - b.chapter || a.charOffset - b.charOffset).forEach(nt => {
+        const item = document.createElement('div');
+        item.className = 'noteItem';
+        item.innerHTML = `<div class="noteChapter">📝 ${escapeHtml(nt.chapterTitle)}</div>
+          <div class="noteText">"${escapeHtml(nt.text)}"</div>
+          <div class="noteDate">${new Date(nt.createdAt).toLocaleString('el')}</div>`;
+        item.addEventListener('click', () => jumpToNote(nt));
+        body.appendChild(item);
+      });
+    }
+  }
+}
+
+// ==================== IN-BOOK SEARCH ====================
+function doInBookSearch() {
+  if (!currentBook) return;
+  const q = $('inBookSearchInput').value.trim();
+  const results = $('bookSearchResults');
+  results.innerHTML = '';
+  if (q.length < 2) {
+    results.innerHTML = '<div style="padding:20px;text-align:center;color:#999;font-size:13px;">Γράψε τουλάχιστον 2 χαρακτήρες.</div>';
+    return;
+  }
+  const ql = q.toLowerCase();
+  let found = 0;
+  currentBook.chapters.forEach((ch, ci) => {
+    const body = ch.body;
+    const idx = body.toLowerCase().indexOf(ql);
+    if (idx === -1) return;
+    found++;
+    const start = Math.max(0, idx - 40);
+    const end = Math.min(body.length, idx + q.length + 60);
+    const snippet = (start > 0 ? '…' : '') + escapeHtml(body.substring(start, idx)) +
+      '<mark>' + escapeHtml(body.substring(idx, idx + q.length)) + '</mark>' +
+      escapeHtml(body.substring(idx + q.length, end)) + (end < body.length ? '…' : '');
+    const item = document.createElement('div');
+    item.className = 'searchResult';
+    item.innerHTML = `<div class="chapterLabel">${escapeHtml(ch.title)}</div><div>${snippet}</div>`;
+    item.addEventListener('click', () => {
+      savePosition();
+      currentChapter = ci; currentPageIndex = 0; currentPages = []; currentPageOffsets = [];
+      loadChapter(idx, false);
+      savePosition(); closeAllPanels(); hideUI();
+    });
+    results.appendChild(item);
+  });
+  if (found === 0) {
+    results.innerHTML = `<div style="padding:40px 20px;text-align:center;color:#999;font-size:13px;">Δεν βρέθηκε το "${escapeHtml(q)}".</div>`;
+  }
+}
+
+// ==================== UI VISIBILITY ====================
+function anyPanelOpen() { return $('overlay').classList.contains('show'); }
+function showUI(autoHide = true) {
+  $('reader').classList.remove('immersive');
+  clearTimeout(uiHideTimer);
+  if (autoHide && settings.autoHideUI && !anyPanelOpen()) {
+    uiHideTimer = setTimeout(() => { if (!anyPanelOpen()) $('reader').classList.add('immersive'); }, 5000);
+  }
+}
+function hideUI() { clearTimeout(uiHideTimer); $('reader').classList.add('immersive'); }
+function toggleUI() { if ($('reader').classList.contains('immersive')) showUI(true); else hideUI(); }
+
+// ==================== STATS ====================
+function updateReadingStats() {
+  if (!currentBook) return;
+  const stats = JSON.parse(localStorage.getItem('readingStats') || '{}');
+  const today = new Date().toISOString().slice(0, 10);
+  if (!stats.daily) stats.daily = {};
+  if (!stats.daily[today]) stats.daily[today] = 0;
+  stats.daily[today] += 1 / 60;
+  stats.totalMinutes = (stats.totalMinutes || 0) + 1 / 60;
+  localStorage.setItem('readingStats', JSON.stringify(stats));
+}
+function showStats() {
+  const stats = JSON.parse(localStorage.getItem('readingStats') || '{}');
+  const daily = stats.daily || {};
+  const totalMin = Math.round(stats.totalMinutes || 0);
+  const days = Object.keys(daily).length;
+  const today = new Date().toISOString().slice(0, 10);
+  const todayMin = Math.round(daily[today] || 0);
+  let streak = 0; const d = new Date();
+  while (daily[d.toISOString().slice(0,10)]) { streak++; d.setDate(d.getDate() - 1); }
+  $('statsBody').innerHTML = `
+    <div class="statCard"><div class="statLabel">Σήμερα</div><div class="statValue">${todayMin} λεπτά</div><div class="statSub">Συνολικά ${totalMin} λεπτά</div></div>
+    <div class="statCard"><div class="statLabel">Σερί ημερών</div><div class="statValue">${streak} 🔥</div><div class="statSub">${days} ημέρες με ανάγνωση</div></div>
+    <div class="statCard"><div class="statLabel">Βιβλία</div><div class="statValue">${books.length} 📚</div><div class="statSub">${books.filter(b => (b.chapter||0) >= b.chapters.length - 1).length} ολοκληρωμένα</div></div>
+    <div class="statCard"><div class="statLabel">Σελιδοδείκτες & Σημειώσεις</div><div class="statValue" id="statBmNt">—</div></div>`;
+  Promise.all([dbGetAll(BOOKMARKS_STORE), dbGetAll(NOTES_STORE)]).then(([bm, nt]) => {
+    const el = $('statBmNt'); if (el) el.innerHTML = `${bm.length} 🔖 · ${nt.length} 📝`;
+  });
+  openPanel('statsPanel');
+}
+
+// ==================== EXPORT / IMPORT ====================
+async function exportAllData() {
+  const [bm, nt] = await Promise.all([dbGetAll(BOOKMARKS_STORE), dbGetAll(NOTES_STORE)]);
+  const data = {
+    version: 2, exportedAt: new Date().toISOString(),
+    books: books.map(b => ({ id: b.id, title: b.title, chapter: b.chapter, page: b.page, charOffset: b.charOffset, category: b.category, addedAt: b.addedAt, chapters: b.chapters })),
+    bookmarks: bm, notes: nt, settings,
+    stats: JSON.parse(localStorage.getItem('readingStats') || '{}'),
+  };
+  downloadFile('reader-backup.json', JSON.stringify(data, null, 2));
+  showToast('⬇ Εξαγωγή ολοκληρώθηκε');
+}
+async function importAllData(file) {
+  try {
+    const text = await file.text();
+    const data = JSON.parse(text);
+    if (!data.books) throw new Error('bad file');
+    for (const b of data.books) await dbPut(BOOKS_STORE, b);
+    for (const bm of (data.bookmarks || [])) await dbPut(BOOKMARKS_STORE, bm);
+    for (const nt of (data.notes || [])) await dbPut(NOTES_STORE, nt);
+    if (data.settings) { Object.assign(settings, data.settings); settings.eyeTracking = false; saveSettings(); applySettings(); }
+    if (data.stats) localStorage.setItem('readingStats', JSON.stringify(data.stats));
+    await loadBooks();
+    showToast(`⬆ Εισήχθησαν ${data.books.length} βιβλία`);
+  } catch (e) { showToast('Σφάλμα: μη έγκυρο αρχείο'); }
+}
+
+// ==================== PANELS ====================
+function openPanel(id) {
+  closeAllPanels();
+  showUI(false);
+  $('overlay').classList.add('show');
+  $(id).classList.add('show');
+}
+function closeAllPanels() {
+  $('overlay').classList.remove('show');
+  $('sidePanel').classList.remove('show');
+  $('searchPanel').classList.remove('show');
+  $('settingsPanel').classList.remove('show');
+  $('statsPanel').classList.remove('show');
+  $('noteModal').classList.remove('show');
+  hideContextMenu();
+  if ($('reader').classList.contains('active')) {
+    clearTimeout(uiHideTimer);
+    if (settings.autoHideUI) {
+      uiHideTimer = setTimeout(() => { if (!anyPanelOpen()) $('reader').classList.add('immersive'); }, 2000);
+    }
+  }
+}
+// ==================== EYE TRACKING ====================
+const eyeTracker = {
+  active: false, loading: false,
+  video: null, stream: null, faceMesh: null,
+  gazeState: 'none', gazeStartTime: 0,
+  scrolling: false, scrollInterval: null,
+  lastPageTurn: 0, lastFaceSeen: 0,
+};
+
+function setEyeStatus(text) {
+  const el = $('eyeTrackingStatus');
+  if (!el) return;
+  clearTimeout(el._t);
+  if (text) {
+    el.textContent = text;
+    el.classList.add('show');
+    el._t = setTimeout(() => el.classList.remove('show'), 2500);
+  } else el.classList.remove('show');
+}
+
+async function toggleEyeTracking() {
+  if (eyeTracker.active) stopEyeTracking();
+  else await startEyeTracking();
+}
+
+async function startEyeTracking() {
+  if (eyeTracker.active || eyeTracker.loading) return;
+  eyeTracker.loading = true;
+  setEyeStatus('👁 Φόρτωση...');
+
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('getUserMedia not supported (needs HTTPS)');
+    }
+    eyeTracker.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15 } },
+      audio: false
+    });
+
+    const v = document.createElement('video');
+    v.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0.01;pointer-events:none;z-index:-1;';
+    v.playsInline = true; v.muted = true; v.autoplay = true;
+    document.body.appendChild(v);
+    v.srcObject = eyeTracker.stream;
+    await v.play();
+    eyeTracker.video = v;
+
+    await new Promise((resolve, reject) => {
+      if (window.FaceMesh) return resolve();
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js';
+      s.crossOrigin = 'anonymous';
+      s.onload = resolve;
+      s.onerror = () => reject(new Error('MediaPipe load failed'));
+      document.head.appendChild(s);
+    });
+
+    eyeTracker.faceMesh = new window.FaceMesh({
+      locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${f}`
+    });
+    eyeTracker.faceMesh.setOptions({
+      maxNumFaces: 1, refineLandmarks: true,
+      minDetectionConfidence: 0.5, minTrackingConfidence: 0.5,
+    });
+    eyeTracker.faceMesh.onResults(onFaceResults);
+
+    eyeTracker.active = true;
+    eyeTracker.loading = false;
+    eyeTracker.lastFaceSeen = Date.now();
+    settings.eyeTracking = true;
+    saveSettings();
+    updateEyeTrackingUI();
+
+    if (settings.pageMode !== 'scroll' && currentBook) {
+      const off = getCurrentCharOffset();
+      settings.pageMode = 'scroll';
+      applySettings();
+      currentPages = []; currentPageOffsets = [];
+      loadChapter(off, false);
+    }
+
+    setEyeStatus('👁 Ψάχνω πρόσωπο...');
+    processEyeFrame();
+    showToast('👁 Eye tracking ενεργό. Κοίτα κάτω για κύλιση.');
+  } catch (err) {
+    console.error('Eye tracking start failed:', err);
+    eyeTracker.loading = false;
+    settings.eyeTracking = false;
+    saveSettings();
+    updateEyeTrackingUI();
+    setEyeStatus('');
+    if (err.name === 'NotAllowedError') showToast('⚠ Δεν δόθηκε άδεια κάμερας');
+    else if (err.name === 'NotFoundError') showToast('⚠ Δεν βρέθηκε κάμερα');
+    else showToast('⚠ ' + (err.message || 'Σφάλμα eye tracking'));
+    stopEyeTracking();
+  }
+}
+
+function stopEyeTracking() {
+  eyeTracker.active = false;
+  eyeTracker.loading = false;
+  eyeTracker.gazeState = 'none';
+  stopGazeScroll();
+  if (eyeTracker.stream) {
+    eyeTracker.stream.getTracks().forEach(t => t.stop());
+    eyeTracker.stream = null;
+  }
+  if (eyeTracker.video) {
+    eyeTracker.video.srcObject = null;
+    eyeTracker.video.remove();
+    eyeTracker.video = null;
+  }
+  settings.eyeTracking = false;
+  saveSettings();
+  updateEyeTrackingUI();
+  setEyeStatus('');
+}
+
+async function processEyeFrame() {
+  if (!eyeTracker.active) return;
+  try {
+    if (eyeTracker.video && eyeTracker.video.readyState >= 2 && eyeTracker.faceMesh) {
+      await eyeTracker.faceMesh.send({ image: eyeTracker.video });
+    }
+  } catch (e) { /* ignore */ }
+  if (eyeTracker.active) setTimeout(processEyeFrame, 66);
+}
+
+function calcEAR(lm, up, lo, inn, out) {
+  const v = Math.abs(lm[up].y - lm[lo].y);
+  const h = Math.abs(lm[inn].x - lm[out].x);
+  return v / Math.max(0.0001, h);
+}
+
+function calcVerticalGaze(lm) {
+  const lIrisY = (lm[468].y + lm[469].y + lm[470].y + lm[471].y + lm[472].y) / 5;
+  const rIrisY = (lm[473].y + lm[474].y + lm[475].y + lm[476].y + lm[477].y) / 5;
+  const lPos = (lIrisY - lm[159].y) / Math.max(0.0001, lm[145].y - lm[159].y);
+  const rPos = (rIrisY - lm[386].y) / Math.max(0.0001, lm[374].y - lm[386].y);
+  return (lPos + rPos) / 2;
+}
+
+function onFaceResults(results) {
+  if (!eyeTracker.active) return;
+  const lm = results.multiFaceLandmarks && results.multiFaceLandmarks[0];
+  if (!lm) { handleGaze('none'); return; }
+  eyeTracker.lastFaceSeen = Date.now();
+  const earL = calcEAR(lm, 159, 145, 133, 33);
+  const earR = calcEAR(lm, 386, 374, 362, 263);
+  const ear = (earL + earR) / 2;
+  if (ear < 0.15) { handleGaze('blink'); return; }
+  const gy = calcVerticalGaze(lm);
+  if (gy > 0.62) handleGaze('down');
+  else if (gy < 0.36) handleGaze('up');
+  else handleGaze('center');
+}
+
+function handleGaze(state) {
+  const prev = eyeTracker.gazeState;
+  eyeTracker.gazeState = state;
+  const displayState = (state === 'blink' && prev === 'down') ? 'down' : state;
+  if (prev !== state) {
+    const labels = { down: '⬇ Κοιτάς κάτω (κύλιση)', up: '⬆ Κοιτάς πάνω', center: '• Ανάγνωση', blink: '😑 Blink', none: '👤 Δεν βλέπω πρόσωπο' };
+    setEyeStatus(labels[displayState] || '');
+  }
+  if (state === 'down' || (state === 'blink' && prev === 'down')) {
+    if (prev !== 'down' && prev !== 'blink') eyeTracker.gazeStartTime = Date.now();
+    if (Date.now() - eyeTracker.gazeStartTime > 600) startGazeScroll();
+  } else {
+    stopGazeScroll();
+  }
+}
+
+function startGazeScroll() {
+  if (eyeTracker.scrolling) return;
+  if (settings.pageMode !== 'scroll') {
+    const now = Date.now();
+    if (now - eyeTracker.lastPageTurn > 1800) {
+      eyeTracker.lastPageTurn = now;
+      goNextPage();
+    }
+    return;
+  }
+  eyeTracker.scrolling = true;
+  eyeTracker.scrollInterval = setInterval(() => {
+    const rc = $('readerContent');
+    if (!rc) return;
+    rc.scrollTop += 5;
+    if (rc.scrollTop + rc.clientHeight >= rc.scrollHeight - 20) {
+      if (currentBook && currentChapter < currentBook.chapters.length - 1) {
+        stopGazeScroll();
+        savePosition();
+        currentChapter++;
+        loadChapter(0, false);
+        savePosition();
+      }
+    }
+  }, 60);
+}
+
+function stopGazeScroll() {
+  if (!eyeTracker.scrolling) return;
+  eyeTracker.scrolling = false;
+  if (eyeTracker.scrollInterval) {
+    clearInterval(eyeTracker.scrollInterval);
+    eyeTracker.scrollInterval = null;
+  }
+}
+
+function updateEyeTrackingUI() {
+  const btn = $('eyeBtn');
+  if (btn) btn.classList.toggle('active', eyeTracker.active);
+  const tog = $('eyeTrackingToggle');
+  if (tog) tog.checked = eyeTracker.active;
+}
+
+// ==================== INIT ====================
+function initThemes() {
+  const row = $('themeRow');
+  THEMES.forEach((t, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'themeBtn';
+    btn.style.background = t.bg; btn.style.color = t.fg;
+    if (t.bg === '#ffffff') btn.style.borderColor = '#ddd';
+    btn.textContent = t.name;
+    btn.addEventListener('click', () => { settings.theme = i; applySettings(); saveSettings(); });
+    row.appendChild(btn);
+  });
+}
+function initFonts() {
+  const row = $('fontFamilyRow');
+  FONTS.forEach(f => {
+    const el = document.createElement('span');
+    el.className = 'fontOption';
+    el.dataset.font = f.id;
+    el.textContent = f.name;
+    el.style.fontFamily = f.family;
+    el.addEventListener('click', () => {
+      settings.fontFamily = f.id; applySettings(); saveSettings();
+      if (currentBook) {
+        const off = getCurrentCharOffset();
+        clearTimeout(paginationTimer);
+        paginationTimer = setTimeout(() => loadChapter(off, false), 200);
+      }
+    });
+    row.appendChild(el);
+  });
+}
+
+function bindEvents() {
+  $('fileInput').addEventListener('change', e => {
+    const files = e.target.files;
+    if (files && files.length > 0) { const arr = Array.from(files); e.target.value = ''; importFiles(arr); }
+  });
+  $('searchInput').addEventListener('input', e => { currentSearch = e.target.value; renderLibrary(); });
+  $('statsBtn').addEventListener('click', showStats);
+  $('backBtn').addEventListener('click', closeBook);
+  $('prevBtn').addEventListener('click', goPrevPage);
+  $('nextBtn').addEventListener('click', goNextPage);
+  $('settingsBtn').addEventListener('click', () => openPanel('settingsPanel'));
+  $('tocBtn').addEventListener('click', () => { activeSideTab = 'toc'; renderSidePanel(); openPanel('sidePanel'); });
+  $('bookmarkBtn').addEventListener('click', toggleBookmark);
+  $('noteBtn').addEventListener('click', openNoteModal);
+  $('eyeBtn').addEventListener('click', toggleEyeTracking);
+  $('eyeTrackingToggle').addEventListener('change', e => {
+    if (e.target.checked) startEyeTracking();
+    else stopEyeTracking();
+  });
+  $('persistentMenuBtn').addEventListener('click', () => showUI(true));
+  $('bookSearchBtn').addEventListener('click', () => {
+    openPanel('searchPanel');
+    $('inBookSearchInput').value = '';
+    $('bookSearchResults').innerHTML = '';
+    setTimeout(() => $('inBookSearchInput').focus(), 300);
+  });
+  $('inBookSearchInput').addEventListener('input', doInBookSearch);
+  $('closeSearchPanel').addEventListener('click', closeAllPanels);
+  $('closeSidePanel').addEventListener('click', closeAllPanels);
+  document.querySelectorAll('.tabRow button').forEach(btn => {
+    btn.addEventListener('click', () => { activeSideTab = btn.dataset.tab; renderSidePanel(); });
+  });
+  $('overlay').addEventListener('click', closeAllPanels);
+  $('tapLeft').addEventListener('click', () => goPrevPage());
+  $('tapRight').addEventListener('click', () => goNextPage());
+  $('tapCenter').addEventListener('click', () => toggleUI());
+
+  // Swipe
+  let swX = 0, swY = 0, swT = 0, swMoved = false;
+  const reader = $('reader');
+  reader.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) return;
+    swX = e.touches[0].clientX; swY = e.touches[0].clientY;
+    swT = Date.now(); swMoved = false;
+  }, { passive: true });
+  reader.addEventListener('touchmove', e => {
+    if (e.touches.length !== 1) return;
+    if (Math.abs(e.touches[0].clientX - swX) > 30 || Math.abs(e.touches[0].clientY - swY) > 30) swMoved = true;
+  }, { passive: true });
+  reader.addEventListener('touchend', e => {
+    if (e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - swX;
+    const dy = e.changedTouches[0].clientY - swY;
+    const dt = Date.now() - swT;
+    if (!swMoved && dt < 300) { if (settings.pageMode === 'scroll') toggleUI(); return; }
+    if (settings.pageMode === 'scroll') return;
+    if (settings.pageMode === 'horizontal') {
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) { if (dx < 0) goNextPage(); else goPrevPage(); }
+    } else if (settings.pageMode === 'vertical') {
+      if (Math.abs(dy) > 50 && Math.abs(dy) > Math.abs(dx) * 1.5) { if (dy < 0) goNextPage(); else goPrevPage(); }
+    }
+  });
+
+  // Scroll
+  $('readerContent').addEventListener('scroll', () => {
+    if (!currentBook) return;
+    scheduleSave();
+    if (settings.pageMode !== 'scroll') return;
+    const now = Date.now();
+    if (now - lastBookmarkCheck > 300) { lastBookmarkCheck = now; updateBookmarkButton(); }
+    if (scrollCooldown) return;
+    const rc = $('readerContent');
+    if (rc.scrollTop + rc.clientHeight >= rc.scrollHeight - 30) {
+      if (currentChapter < currentBook.chapters.length - 1) {
+        scrollCooldown = true; savePosition(); currentChapter++; loadChapter(0, false);
+        setTimeout(() => { scrollCooldown = false; }, 800);
+      }
+    }
+  });
+
+  ['fontSizeSlider','lineHeightSlider','marginSlider'].forEach(id => {
+    $(id).addEventListener('input', e => {
+      const key = id === 'fontSizeSlider' ? 'fontSize' : id === 'lineHeightSlider' ? 'lineHeight' : 'margin';
+      settings[key] = +e.target.value;
+      applySettings(); saveSettings();
+      if (currentBook) {
+        const off = getCurrentCharOffset();
+        clearTimeout(paginationTimer);
+        paginationTimer = setTimeout(() => loadChapter(off, false), 300);
+      }
+    });
+  });
+
+  document.querySelectorAll('.modeBtn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!currentBook) { settings.pageMode = btn.dataset.mode; saveSettings(); applySettings(); return; }
+      const off = getCurrentCharOffset();
+      settings.pageMode = btn.dataset.mode;
+      saveSettings(); applySettings();
+      currentPages = []; currentPageOffsets = [];
+      loadChapter(off, false);
+    });
+  });
+
+  $('autoHideToggle').addEventListener('change', e => {
+    settings.autoHideUI = e.target.checked; saveSettings();
+    if (settings.autoHideUI) showUI(true); else clearTimeout(uiHideTimer);
+  });
+  $('pageNumbersToggle').addEventListener('change', e => {
+    settings.showPageNumbers = e.target.checked; saveSettings();
+    $('progressLabel').style.visibility = settings.showPageNumbers ? 'visible' : 'hidden';
+  });
+
+  $('cancelNote').addEventListener('click', closeAllPanels);
+  $('saveNote').addEventListener('click', saveNote);
+
+  $('ctxDelete').addEventListener('click', () => { if (ctxBook) deleteBook(ctxBook.id); hideContextMenu(); });
+  $('ctxExport').addEventListener('click', () => { if (ctxBook) exportBookTxt(ctxBook); hideContextMenu(); });
+  $('ctxCategory').addEventListener('click', () => {
+    if (!ctxBook) return;
+    const cat = prompt('Κατηγορία (κενό για καμία):', ctxBook.category || '');
+    if (cat !== null) { ctxBook.category = cat.trim(); dbPut(BOOKS_STORE, ctxBook).then(loadBooks); }
+    hideContextMenu();
+  });
+
+  $('exportBtn').addEventListener('click', exportAllData);
+  $('importBtn').addEventListener('click', () => $('importDataInput').click());
+  $('importDataInput').addEventListener('change', e => {
+    if (e.target.files[0]) { importAllData(e.target.files[0]); e.target.value = ''; }
+  });
+
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { if (currentBook) loadChapter(getCurrentCharOffset(), false); }, 300);
+  });
+
+  document.addEventListener('visibilitychange', () => { if (document.hidden) savePosition(); });
+  window.addEventListener('beforeunload', savePosition);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { if (anyPanelOpen()) closeAllPanels(); else if ($('reader').classList.contains('active')) closeBook(); }
+    if ($('reader').classList.contains('active') && !anyPanelOpen()) {
+      if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); goNextPage(); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); goPrevPage(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); goPrevPage(); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); goNextPage(); }
+    }
+  });
+}
+
+(async function start() {
+  loadSettings();
+  initThemes();
+  initFonts();
+  bindEvents();
+  await loadBooks();
+})();
+</script>
+</body>
+</html>
